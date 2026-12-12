@@ -20,9 +20,15 @@ Use ONLY the clauses below. Do not invent terms. If an expected term is missing,
 report it with clause_ref and quote set to null.
 For each issue, copy the quote character for character from the clause text and give
 its document_id and clause_ref.
+If several documents are given, also compare them with each other. When one document
+grants a right or sets an obligation that another document contradicts or leaves
+unaddressed (for example, a licence to work product in one document and no ownership
+terms in another), report it as a finding and fill "conflict_with" with the other
+document's document_id, clause_ref and a quote copied character for character from
+that clause. Otherwise set "conflict_with" to null.
 
 Return JSON only, in this shape:
-{{"findings": [{{"title": "...", "severity": "high|medium|low", "document_id": "...", "clause_ref": "...", "quote": "...", "explanation": "..."}}]}}
+{{"findings": [{{"title": "...", "severity": "high|medium|low", "document_id": "...", "clause_ref": "...", "quote": "...", "conflict_with": null, "explanation": "..."}}]}}
 
 Clauses:
 {context}
@@ -95,6 +101,12 @@ def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], 
             if _norm(quote) not in _norm(clause_text):
                 rejected.append({**raw, "reason": "quote does not appear in the cited clause"})
                 continue
+            conflict = raw.get("conflict_with")
+            if conflict:
+                other = clauses.get((conflict.get("document_id"), conflict.get("clause_ref")))
+                if other is None or not conflict.get("quote") or _norm(conflict["quote"]) not in _norm(other):
+                    rejected.append({**raw, "reason": "conflict quote does not appear in the cited clause"})
+                    continue
             item["verification"] = "quote_matched"
             if verify is None:
                 # Second check is optional (paid). Quote check above still ran.

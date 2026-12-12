@@ -91,3 +91,43 @@ def test_lawyer_decision_finalizes_review(cloud_enabled):
     decided = client.post(f"/reviews/{review['id']}/decision", headers=LAW,
                           json={"reviewer": "lawyer@demo", "decision": "approve"}).json()
     assert decided["status"] == "approved"
+
+
+def test_real_pdf_yields_numbered_clauses():
+    from pathlib import Path
+    from app.ingest.parse import extract_pages
+
+    data = (Path(__file__).parent / "fixtures" / "contractor-agreement-demo.pdf").read_bytes()
+    clauses = split_clauses(extract_pages("contractor-agreement-demo.pdf", data))
+    assert [c["ref"] for c in clauses] == ["1", "2", "3", "4", "5", "6", "7"]
+    assert "license to use the Work Product" in clauses[2]["text"]
+
+
+NDA = b"""1. Confidential Information. Information shared under this NDA stays confidential.
+2. Term. Obligations last three years after termination.
+"""
+
+
+def test_cross_document_conflict_quote_is_verified(cloud_enabled, monkeypatch):
+    contract_id = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()["id"]
+    nda_id = client.post("/documents", headers=LAW, files={"file": ("n.txt", NDA, "text/plain")}).json()["id"]
+
+    def conflict_analyze(prompt: str) -> str:
+        return json.dumps({"findings": [
+            {"title": "No IP ownership in NDA", "severity": "medium", "document_id": contract_id, "clause_ref": "3",
+             "quote": "grants Client a license to use the Work Product",
+             "conflict_with": {"document_id": nda_id, "clause_ref": "1", "quote": "stays confidential"},
+             "explanation": "Licence in one document, NDA silent on ownership"},
+            {"title": "Invented conflict", "severity": "medium", "document_id": contract_id, "clause_ref": "3",
+             "quote": "grants Client a license to use the Work Product",
+             "conflict_with": {"document_id": nda_id, "clause_ref": "1", "quote": "assigns all rights"},
+             "explanation": "Quote does not exist in the NDA"},
+        ]})
+
+    monkeypatch.setattr(reviews_router, "generate_json", conflict_analyze)
+    r = client.post("/reviews", headers=LAW, json={"task": "cross-document IP check",
+                                                   "document_ids": [contract_id, nda_id]})
+    assert r.status_code == 200
+    review = r.json()
+    assert [f["title"] for f in review["findings"]] == ["No IP ownership in NDA"]
+    assert [f["title"] for f in review["rejected"]] == ["Invented conflict"]
