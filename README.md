@@ -63,6 +63,12 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 - **Dependencies stay minimal.** The script uses only Node built-ins. No extra packages to maintain.
 - **It is deliberately small.** It does not replace understanding the two services. Each one still runs on its own, and the script only orchestrates them.
 
+## Troubleshooting
+- **"Database is not reachable"**: PostgreSQL is not running. Start Docker Desktop, then run `docker compose -f infrastructure/docker/docker-compose.yml up -d`.
+- **Port 5432 already in use**: a local PostgreSQL is running on your Mac. Stop it, or change the port mapping in `infrastructure/docker/docker-compose.yml` and `DATABASE_URL`. Otherwise the API may connect to the wrong database.
+- **Schema changed but tables look old**: `init.sql` runs only when the database volume is created. Run `docker compose -f infrastructure/docker/docker-compose.yml down -v`, then `up -d` again. This deletes local data.
+- **`docker: command not found`**: install Docker Desktop and restart the terminal.
+
 ## Models, choice and cost
 
 | Step | Model | Default | Cost |

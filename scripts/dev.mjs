@@ -60,7 +60,7 @@ async function waitForHealth() {
 const healthy = await waitForHealth();
 if (!healthy) {
   stopAll();
-  fail(`backend did not become healthy at ${API_HEALTH} within 60 s`);
+  fail(`backend did not become healthy at ${API_HEALTH} within 60 s. Read the [api] lines above; if they mention the database, start it: docker compose -f infrastructure/docker/docker-compose.yml up -d`);
 }
 console.log("[dev] backend is healthy, starting frontend on http://localhost:3000");
 

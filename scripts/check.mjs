@@ -24,4 +24,8 @@ for (const step of steps) {
     console.log(`[check] ${step.name}: ok`);
   }
 }
+if (failed) {
+  console.error("\n[check] If the backend tests failed on connection, PostgreSQL is not running.");
+  console.error("[check] Start it with: docker compose -f infrastructure/docker/docker-compose.yml up -d\n");
+}
 process.exit(failed ? 1 : 0);
