@@ -15,7 +15,7 @@
 4. Research: if a finding cites a statute article, the code looks for it in the official text (GDPR, US Copyright Act). The check date, URL and a short excerpt are kept. A missing or unreachable source is recorded, and the review still runs.
 5. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
 6. Optional verification (Claude Haiku, off by default): confirms the clause supports the finding. Unsupported findings are rejected.
-7. Human review: the graph pauses with LangGraph `interrupt()` in status "awaiting_human_approval". The lawyer's decision resumes it, and the decision is written to the audit log.
+7. Human review: the graph pauses with LangGraph `interrupt()` in status "awaiting_human_approval". The paused state is a LangGraph checkpoint in PostgreSQL (`infrastructure/db/02-checkpoints.sql`), so it survives an API restart. The lawyer's decision resumes it, and the decision is written to the audit log.
 
 ## Inputs and outputs
 | Module | Input | Output | Status |
@@ -38,5 +38,4 @@
 ## Not implemented yet
 - Research checks only that a cited article exists in the official text on the check date. Whether the law applies to the contract is a lawyer's decision.
 - Research needs internet access on the first run; sources are cached per process.
-- LangGraph checkpoints in PostgreSQL. Paused reviews are kept in process memory, so a review waiting for a lawyer is lost on API restart (the API then says so).
 - Local model (Ollama) for `local_only` tenants.
