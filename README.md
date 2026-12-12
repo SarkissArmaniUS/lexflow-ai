@@ -15,6 +15,9 @@ An agent-based system for law firm document work: upload contracts, extract numb
 
 Not yet: local model (Ollama), LangGraph checkpoints in PostgreSQL (a paused review is lost on API restart). The official-source fetch is tested with fake text so far; a live run is still to be done.
 
+## Demo
+A 3–5 minute walkthrough script is in `docs/demo-script.md`. The screenshots go in `docs/screenshots/`.
+
 ## Structure
 ```
 apps/web            Next.js + TypeScript (admin panel)
