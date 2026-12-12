@@ -12,7 +12,7 @@
 2. Orchestrator builds the plan. Document agent prepares clause context with IDs.
 3. Legal agent (Gemini) returns findings as JSON, each with document ID, clause ref and a quote.
 4. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
-5. Verification (Claude): confirms the clause supports the finding. Unsupported findings are rejected.
+5. Optional verification (Claude Haiku, off by default): confirms the clause supports the finding. Unsupported findings are rejected.
 6. Human review: status "awaiting_human_approval" until a lawyer approves or rejects.
 
 ## Inputs and outputs
@@ -28,7 +28,7 @@
 ## Principles
 1. **Tenant isolation.** The tenant comes from the header and is validated. Another tenant's document returns 404.
 2. **Quotes or nothing.** A finding without a quote that exists in the clause is rejected.
-3. **Two providers.** Analysis and verification use different models.
+3. **Two providers, optional second check.** Analysis uses Gemini. A second model (Claude) can be enabled per review and is off by default to save cost.
 4. **Human in the loop.** A review is not final without a lawyer's decision.
 5. **Policy-based routing.** `local_only` tenants never reach cloud models. When in doubt, the route is local.
 6. **Audit log.** Every action is recorded with actor, time and route.

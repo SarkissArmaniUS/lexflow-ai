@@ -38,6 +38,7 @@ def cloud_enabled(monkeypatch):
     monkeypatch.setattr(privacy, "CLOUD_LLM_ENABLED", True)
     monkeypatch.setattr(reviews_router, "generate_json", fake_analyze)
     monkeypatch.setattr(reviews_router, "generate_text", fake_verify)
+    monkeypatch.setattr(reviews_router, "ANTHROPIC_API_KEY", "test-key")
 
 
 def test_split_clauses_keeps_numbers_and_wrapped_lines():
@@ -60,9 +61,28 @@ def test_review_keeps_only_quotes_found_in_the_document(cloud_enabled):
     review = r.json()
     assert [f["title"] for f in review["findings"]] == ["IP ownership unclear"]
     assert review["findings"][0]["verification"] == "quote_matched"
-    assert review["findings"][0]["second_model"] == "supported"
+    assert review["findings"][0]["second_model"] == "not_run"  # default: Gemini only
+    assert review["models"]["verification"] == "none"
     assert [f["title"] for f in review["rejected"]] == ["Invented payment term"]
     assert review["status"] == "awaiting_human_approval"
+
+
+def test_second_check_with_claude_is_optional(cloud_enabled):
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    r = client.post("/reviews", headers=LAW,
+                    json={"task": "IP review", "document_ids": [doc["id"]], "second_check": True})
+    assert r.status_code == 200
+    review = r.json()
+    assert review["findings"][0]["second_model"] == "supported"
+    assert review["models"]["verification"] == "claude"
+
+
+def test_second_check_without_key_is_refused(cloud_enabled, monkeypatch):
+    monkeypatch.setattr(reviews_router, "ANTHROPIC_API_KEY", "")
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    r = client.post("/reviews", headers=LAW,
+                    json={"task": "IP review", "document_ids": [doc["id"]], "second_check": True})
+    assert r.status_code == 400
 
 
 def test_lawyer_decision_finalizes_review(cloud_enabled):

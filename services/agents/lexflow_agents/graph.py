@@ -8,7 +8,7 @@ until a lawyer decides. Research is a placeholder: no official sources are fetch
 """
 import json
 import re
-from typing import Callable, TypedDict
+from typing import Callable, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
@@ -56,7 +56,7 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def build_graph(analyze: Callable[[str], str], verify: Callable[[str], str]):
+def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], str]]):
     def orchestrator(state: ReviewState) -> dict:
         return {"plan": PLAN}
 
@@ -96,6 +96,11 @@ def build_graph(analyze: Callable[[str], str], verify: Callable[[str], str]):
                 rejected.append({**raw, "reason": "quote does not appear in the cited clause"})
                 continue
             item["verification"] = "quote_matched"
+            if verify is None:
+                # Second check is optional (paid). Quote check above still ran.
+                item["second_model"] = "not_run"
+                findings.append(item)
+                continue
             try:
                 check = _parse_json(verify(VERIFY_PROMPT.format(clause=clause_text,
                                                                  finding=raw.get("explanation", ""))))
@@ -132,7 +137,7 @@ def build_graph(analyze: Callable[[str], str], verify: Callable[[str], str]):
     return graph.compile()
 
 
-def run_review(task: str, documents: list[dict], analyze, verify) -> dict:
+def run_review(task: str, documents: list[dict], analyze, verify=None) -> dict:
     out = build_graph(analyze, verify).invoke({"task": task, "documents": documents})
     return {
         "plan": out.get("plan", []),

@@ -2,6 +2,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.config import ANTHROPIC_API_KEY
 from app.llm.claude import generate_text
 from app.llm.gemini import LLMUnavailable, generate_json
 from app.privacy.router import choose_route
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/reviews", tags=["contract reviews"])
 class ReviewIn(BaseModel):
     task: str
     document_ids: list[str]
+    second_check: bool = False  # optional Claude check; uses Anthropic credits
 
 
 class DecisionIn(BaseModel):
@@ -36,16 +38,19 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
             raise HTTPException(status_code=400, detail=f"Document {doc_id} has no numbered clauses")
         docs.append({"id": doc_id, "title": doc["title"], "clauses": clauses})
 
-    route = choose_route(tenant, "\n".join(c["text"] for d in docs for c in d["clauses"]))
+    route, reason = choose_route(tenant, "\n".join(c["text"] for d in docs for c in d["clauses"]))
     if route == "local":
         raise HTTPException(
             status_code=501,
-            detail="Local model is not connected yet. This tenant is local_only, "
-                   "or the content was flagged as personal data.",
+            detail=f"Local model is not connected yet (last step). Refused because: {reason}.",
         )
 
+    if body.second_check and not ANTHROPIC_API_KEY:
+        raise HTTPException(status_code=400, detail="Second check needs ANTHROPIC_API_KEY in .env")
+    verify = generate_text if body.second_check else None
+
     try:
-        result = run_review(task=body.task, documents=docs, analyze=generate_json, verify=generate_text)
+        result = run_review(task=body.task, documents=docs, analyze=generate_json, verify=verify)
     except LLMUnavailable as e:
         raise HTTPException(status_code=503, detail=f"Model temporarily unavailable: {e}")
     except RuntimeError as e:  # missing API key
@@ -62,7 +67,7 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
         "task": body.task,
         "document_ids": body.document_ids,
         "route": route,
-        "models": {"analysis": "gemini", "verification": "claude"},
+        "models": {"analysis": "gemini", "verification": "claude" if body.second_check else "none"},
         "plan": result["plan"],
         "findings": result["findings"],
         "rejected": result["rejected"],

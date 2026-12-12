@@ -16,7 +16,8 @@ export default function DocumentsPage() {
 
   async function upload(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const input = e.currentTarget.elements.namedItem("file") as HTMLInputElement;
+    const formEl = e.currentTarget; // keep the reference: currentTarget is null after await
+    const input = formEl.elements.namedItem("file") as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
     const form = new FormData();
@@ -25,7 +26,7 @@ export default function DocumentsPage() {
     setError(null);
     try {
       await apiUpload("/documents", form);
-      e.currentTarget.reset();
+      formEl.reset();
       await load();
     } catch (err) {
       setError(String(err));

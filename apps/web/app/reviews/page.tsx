@@ -24,6 +24,7 @@ type Review = {
   findings: Finding[];
   rejected: Finding[];
   models: Record<string, string>;
+  decision: { by: string; decision: string; at: string } | null;
 };
 
 export default function ReviewsPage() {
@@ -32,6 +33,7 @@ export default function ReviewsPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [task, setTask] = useState("Review the contract for IP ownership and confidentiality risks.");
   const [reviewer, setReviewer] = useState("Reviewer");
+  const [secondCheck, setSecondCheck] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -53,7 +55,10 @@ export default function ReviewsPage() {
     setBusy(true);
     setError(null);
     try {
-      await apiFetch("/reviews", { method: "POST", body: JSON.stringify({ task, document_ids: selected }) });
+      await apiFetch("/reviews", {
+        method: "POST",
+        body: JSON.stringify({ task, document_ids: selected, second_check: secondCheck }),
+      });
       setSelected([]);
       await load();
     } catch (err) {
@@ -83,13 +88,17 @@ export default function ReviewsPage() {
 
       <form className="card" onSubmit={run}>
         <textarea value={task} onChange={(e) => setTask(e.target.value)} rows={2} />
-        <p className="muted">Select documents:</p>
+        <p className="muted">Analysis model: Gemini (free tier). Select documents:</p>
         {docs.map((d) => (
           <label key={d.id} style={{ display: "block" }}>
             <input type="checkbox" style={{ width: "auto" }}
               checked={selected.includes(d.id)} onChange={() => toggle(d.id)} /> {d.title}
           </label>
         ))}
+        <label style={{ display: "block", marginTop: 8 }}>
+          <input type="checkbox" style={{ width: "auto" }}
+            checked={secondCheck} onChange={(e) => setSecondCheck(e.target.checked)} /> Second check with Claude Haiku (paid, a few cents per review)
+        </label>
         <button type="submit" disabled={busy || selected.length === 0}>
           {busy ? "Running agents..." : "Run review"}
         </button>
@@ -102,6 +111,11 @@ export default function ReviewsPage() {
             Status: {r.status} · Route: {r.route} · Models: analysis {r.models.analysis}, verification {r.models.verification}
           </p>
           <p className="muted">Plan: {r.plan.join(" → ")}</p>
+          {r.decision && (
+            <p style={{ fontWeight: 600 }}>
+              Decision: {r.decision.decision} by {r.decision.by} at {new Date(r.decision.at).toLocaleString()}
+            </p>
+          )}
           <table>
             <thead><tr><th>Severity</th><th>Issue</th><th>Clause</th><th>Quote</th><th>Checks</th></tr></thead>
             <tbody>

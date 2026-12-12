@@ -8,7 +8,7 @@ An agent-based system for law firm document work: upload contracts, extract numb
 1. Upload a PDF, DOCX, TXT or MD contract. Numbered clauses are extracted with page numbers.
 2. Select documents and run a review. The analysis model (Gemini) proposes findings.
 3. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
-4. Second model check (Claude): confirms that the clause supports the finding.
+4. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
 5. A lawyer approves or rejects the review. The decision is written to the audit log.
 6. Tenant isolation: another tenant's documents return 404.
 
@@ -27,32 +27,50 @@ docs                architecture
 ## Setup
 
 ### 1. Keys
-Get a free Gemini key at https://aistudio.google.com/apikey and an Anthropic key in the Anthropic Console. Put both in the root `.env` (see `.env.example`). Never commit `.env`.
+Get a free Gemini key at https://aistudio.google.com/apikey and, optionally, an Anthropic key in the Anthropic Console. Copy `.env.example` to `.env` at the project root and fill in the keys. `.env` is ignored by git. The backend reads `.env` (or `.env.local`, if you prefer that name) from the root, and `npm run dev` passes the `NEXT_PUBLIC_*` values to the frontend. Restart `npm run dev` after every change to these files.
 
-### 2. Backend
+If a review returns HTTP 501, the response says why: cloud models are disabled (`CLOUD_LLM_ENABLED=true` is missing) or the tenant is `local_only`.
+
+### 2. One-time install
 ```bash
-cp .env.example .env                 # at the project root, then fill in the keys
 cd services/api
-python3.12 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python3.12 -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e ../agents
-uvicorn app.main:app --reload --port 8000
-pytest
-```
-
-### 3. Frontend
-```bash
-cd apps/web
+cd ../../apps/web
 npm install
-printf 'NEXT_PUBLIC_API_URL=http://localhost:8000\nNEXT_PUBLIC_TENANT_ID=demo-law-firm\n' > .env.local
-npm run dev
+cd ../..
 ```
-Open http://localhost:3000, go to Documents, upload `knowledge/demo/contractor-agreement-demo.md`, then run a review on the Agent reviews page.
 
-## Models and privacy
-- **Analysis: Gemini.** Same approach as DocParseAI (model fallback via `GEMINI_MODELS`). Free-tier content may be used by Google, so use fictional documents only.
-- **Verification: Claude Haiku.** Short, targeted checks. Two different providers reduce the chance that one model grades its own output.
-- **Routing.** Only tenants marked `cloud_allowed` in `services/api/app/store.py` and only with `CLOUD_LLM_ENABLED=true` use cloud models. Content that looks like personal data is routed local. `local_only` tenants get HTTP 501 until the local model is connected.
+### 3. Run everything
+```bash
+npm run dev       # backend first, waits for /health, then frontend
+npm run check     # backend tests and frontend type check
+```
+Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
+
+### Why one command, and why a script instead of an IDE plugin
+- **A fixed delay is not a readiness check.** `npm run dev` starts the API and polls `/health` until it answers. Only then does the frontend start, so the UI never calls an API that is not up yet.
+- **The script is part of the repository.** Anyone who clones the project, on Mac, Windows or CI, gets the same start-up. An IDE plugin only helps people who use that IDE.
+- **Failures are explained.** A missing virtualenv, an old Python, or missing frontend dependencies print the exact fix instead of a stack trace.
+- **Dependencies stay minimal.** The script uses only Node built-ins. No extra packages to maintain.
+- **It is deliberately small.** It does not replace understanding the two services. Each one still runs on its own, and the script only orchestrates them.
+
+## Models, choice and cost
+
+| Step | Model | Default | Cost |
+|---|---|---|---|
+| Analysis (findings) | Gemini (`GEMINI_MODELS`) | always on | free tier, no card needed |
+| Quote check | code, no model | always on | free |
+| Second check | Claude Haiku (`CLAUDE_MODEL`) | off, checkbox on the review page | paid, about $0.00005 per clause check at list price |
+
+- **Gemini only** is the default and the recommended mode for development and tests.
+- **Add Claude** for the final demo, when you want to show a second model confirming each finding. It needs `ANTHROPIC_API_KEY` and a positive balance in the Anthropic Console (API is billed separately from Claude Pro).
+- Without `ANTHROPIC_API_KEY` the checkbox is refused with HTTP 400. The rest of the review still works.
+- A $5 balance covers many reviews. Check actual spend in the Console after the first runs.
+
+**Privacy.** Gemini's free tier may let Google use submitted content. Use fictional documents only. Routing: only tenants marked `cloud_allowed` in `services/api/app/store.py`, and only with `CLOUD_LLM_ENABLED=true`, reach cloud models. Content that looks like personal data is routed local. `local_only` tenants get HTTP 501 until the local model is connected.
 
 ## Tests
 - Unknown tenant gets 403. Another tenant's document is not visible.

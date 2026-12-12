@@ -16,13 +16,16 @@ PII_PATTERNS = [
 ]
 
 
-def choose_route(tenant: str, text: str) -> str:
+def choose_route(tenant: str, text: str) -> tuple[str, str]:
+    """Returns (route, reason). The reason is shown to the user when a request is refused."""
     policy = TENANTS[tenant]["policy"]
-    if not CLOUD_LLM_ENABLED or policy != "cloud_allowed":
-        return "local"
+    if not CLOUD_LLM_ENABLED:
+        return "local", "cloud models are disabled (set CLOUD_LLM_ENABLED=true in .env)"
+    if policy != "cloud_allowed":
+        return "local", f"tenant policy is {policy}"
     if any(re.search(p, text) for p in PII_PATTERNS):
-        return "local"
-    return "cloud"
+        return "local", "content looks like personal data"
+    return "cloud", "tenant allows cloud models and no personal data was detected"
 
 
 def ask_local(messages: list[dict]) -> str:
