@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app import repo
 from app.ingest.parse import extract_pages, split_clauses
-from app.store import audit, documents, latest_version, new_id, now
+from app.store import new_id, now
 from app.tenants import get_tenant
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -29,26 +30,26 @@ async def upload_document(file: UploadFile, tenant: str = Depends(get_tenant)):
         version = {"version": 1, "text": "", "clauses": [], "created_at": now(),
                    "note": f"could not parse: {type(e).__name__}"}
     doc_id = new_id("doc")
-    documents[doc_id] = {"id": doc_id, "tenant": tenant, "title": filename, "versions": [version]}
-    audit(tenant, "user", "document.uploaded",
-          details={"document_id": doc_id, "title": filename, "clauses": len(version["clauses"])})
-    return documents[doc_id]
+    repo.create_document(tenant, doc_id, filename, version)
+    repo.audit(tenant, "user", "document.uploaded",
+               details={"document_id": doc_id, "title": filename, "clauses": len(version["clauses"])})
+    return repo.get_document(tenant, doc_id)
 
 
 @router.get("")
 def list_documents(tenant: str = Depends(get_tenant)):
-    return [d for d in documents.values() if d["tenant"] == tenant]
+    return repo.list_documents(tenant)
 
 
 @router.patch("/{doc_id}")
 def update_document(doc_id: str, body: DocumentUpdate, tenant: str = Depends(get_tenant)):
-    doc = documents.get(doc_id)
-    if not doc or doc["tenant"] != tenant:
+    doc = repo.get_document(tenant, doc_id)
+    if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
     version = len(doc["versions"]) + 1
-    doc["versions"].append({
+    repo.add_version(tenant, doc_id, {
         "version": version, "text": body.text, "clauses": split_clauses([body.text]),
-        "created_at": now(), "note": "manual edit",
+        "note": "manual edit", "created_at": now(),
     })
-    audit(tenant, "user", "document.edited", details={"document_id": doc_id, "version": version})
-    return doc
+    repo.audit(tenant, "user", "document.edited", details={"document_id": doc_id, "version": version})
+    return repo.get_document(tenant, doc_id)

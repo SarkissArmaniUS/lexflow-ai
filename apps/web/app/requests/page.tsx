@@ -14,7 +14,8 @@ export default function RequestsPage() {
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    const formEl = e.currentTarget; // keep the reference: currentTarget is null after await
+    const f = new FormData(formEl);
     setError(null);
     try {
       await apiFetch("/requests", {
@@ -27,7 +28,7 @@ export default function RequestsPage() {
           consent_to_processing: f.get("consent") === "on",
         }),
       });
-      e.currentTarget.reset();
+      formEl.reset();
       load();
     } catch (err) {
       setError(String(err));

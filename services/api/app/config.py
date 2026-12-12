@@ -3,8 +3,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Backend reads the root .env (copy .env.example to .env at the project root)
-load_dotenv(Path(__file__).resolve().parents[3] / ".env")
+# Backend reads .env (preferred) or .env.local at the project root. Values from .env win.
+_ROOT = Path(__file__).resolve().parents[3]
+load_dotenv(_ROOT / ".env")
+load_dotenv(_ROOT / ".env.local")
+
+# Database: the API uses the lexflow_app role (RLS applies). Set in docker-compose / .env.
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://lexflow_app:lexflow_app_dev@localhost:5432/lexflow")
 
 CLOUD_LLM_ENABLED = os.getenv("CLOUD_LLM_ENABLED", "false").lower() == "true"
 LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://localhost:11434")

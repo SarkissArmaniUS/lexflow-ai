@@ -42,7 +42,9 @@ def test_consent_is_required_for_client_requests():
     assert r.status_code == 400
 
 
-def test_local_only_tenant_gets_501_until_local_model_exists():
+def test_local_only_tenant_gets_501_with_reason(monkeypatch):
+    monkeypatch.setattr(privacy, "CLOUD_LLM_ENABLED", True)  # isolate the tenant-policy reason
     doc = upload(CLINIC)
     r = client.post("/reviews", headers=CLINIC, json={"task": "check", "document_ids": [doc["id"]]})
     assert r.status_code == 501
+    assert "tenant policy is local_only" in r.json()["detail"]

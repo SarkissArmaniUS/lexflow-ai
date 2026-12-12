@@ -1,0 +1,12 @@
+{
+  "name": "lexflow-ai",
+  "private": true,
+  "description": "Run and check the whole LexFlow AI stack with one command",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "check": "node scripts/check.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
