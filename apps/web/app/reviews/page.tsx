@@ -14,6 +14,13 @@ type Finding = {
   verification?: string;
   second_model?: string;
   reason?: string;
+  research?: {
+    status: string;
+    title?: string;
+    source_id?: string;
+    article?: string;
+    checked_at?: string;
+  };
 };
 type Review = {
   id: string;
@@ -122,7 +129,15 @@ export default function ReviewsPage() {
               {r.findings.map((f, i) => (
                 <tr key={i}>
                   <td>{f.severity}</td>
-                  <td>{f.title}<br /><span className="muted">{f.explanation}</span></td>
+                  <td>{f.title}<br /><span className="muted">{f.explanation}</span>
+                    {f.research && (
+                      <span className="muted"><br />
+                        Legal basis: {f.research.title ?? f.research.source_id}, article {f.research.article}:{" "}
+                        {f.research.status === "found" ? "found in official text" : f.research.status === "not_found" ? "NOT found in official text" : f.research.status}
+                        {f.research.checked_at ? ` (checked ${new Date(f.research.checked_at).toLocaleDateString()})` : ""}
+                      </span>
+                    )}
+                  </td>
                   <td>{f.clause_ref ?? "missing"}</td>
                   <td>{f.quote ? `"${f.quote}"` : "—"}</td>
                   <td>{f.verification} / {f.second_model ?? "n/a"}</td>

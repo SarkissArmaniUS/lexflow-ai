@@ -3,7 +3,7 @@
 ## Components
 - **apps/web**: admin panel on Next.js + TypeScript: documents, reviews, requests, audit log.
 - **services/api**: FastAPI: REST, tenants, routing, document ingest, LLM clients, audit log.
-- **services/agents**: LangGraph review graph: Orchestrator, Document, Legal, Research (placeholder), Verification, Human Review.
+- **services/agents**: LangGraph review graph: Orchestrator, Document, Legal, Research (official text check), Verification, Human Review. Official sources are listed in `lexflow_agents/sources.py`.
 - **knowledge/demo**: fictional documents for the demo.
 - **infrastructure/db/init.sql**: schema and Row-Level Security policies (runs once, on the first `docker compose up`).
 - **infrastructure/docker**: PostgreSQL 16 with pgvector.
@@ -12,9 +12,10 @@
 1. Upload: text is extracted from PDF, DOCX, TXT or MD. Numbered clauses are stored with page numbers.
 2. Orchestrator builds the plan. Document agent prepares clause context with IDs.
 3. Legal agent (Gemini) returns findings as JSON, each with document ID, clause ref and a quote.
-4. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
-5. Optional verification (Claude Haiku, off by default): confirms the clause supports the finding. Unsupported findings are rejected.
-6. Human review: the graph pauses with LangGraph `interrupt()` in status "awaiting_human_approval". The lawyer's decision resumes it, and the decision is written to the audit log.
+4. Research: if a finding cites a statute article, the code looks for it in the official text (GDPR, US Copyright Act). The check date, URL and a short excerpt are kept. A missing or unreachable source is recorded, and the review still runs.
+5. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
+6. Optional verification (Claude Haiku, off by default): confirms the clause supports the finding. Unsupported findings are rejected.
+7. Human review: the graph pauses with LangGraph `interrupt()` in status "awaiting_human_approval". The lawyer's decision resumes it, and the decision is written to the audit log.
 
 ## Inputs and outputs
 | Module | Input | Output | Status |
@@ -35,6 +36,7 @@
 6. **Audit log.** Every action is recorded with actor, time and route.
 
 ## Not implemented yet
-- Research agent: official sources, edition check, check dates.
+- Research checks only that a cited article exists in the official text on the check date. Whether the law applies to the contract is a lawyer's decision.
+- Research needs internet access on the first run; sources are cached per process.
 - LangGraph checkpoints in PostgreSQL. Paused reviews are kept in process memory, so a review waiting for a lawyer is lost on API restart (the API then says so).
 - Local model (Ollama) for `local_only` tenants.

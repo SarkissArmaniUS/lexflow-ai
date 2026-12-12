@@ -5,7 +5,8 @@ Orchestrator -> Document -> Legal -> Research -> Verification -> Human Review.
 The analysis model proposes findings. Verification checks every quote against the
 cited clause in code, then asks a second model to confirm support. Nothing is final
 until a lawyer decides: the graph pauses with interrupt() and resumes with the decision.
-Research is a placeholder: no official sources are fetched yet.
+Research checks the cited statute article against the official text (see sources.py),
+recording the source, the check date and an excerpt. It does not decide whether the law applies.
 """
 import json
 import re
@@ -14,6 +15,8 @@ from typing import Callable, Optional, TypedDict
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
+
+from lexflow_agents import sources
 
 PLAN = ["document_extraction", "legal_analysis", "research", "verification", "human_review"]
 
@@ -27,6 +30,8 @@ Use ONLY the clauses below. Do not invent terms. If an expected term is missing,
 report it with clause_ref and quote set to null.
 For each issue, copy the quote character for character from the clause text and give
 its document_id and clause_ref.
+If a finding rests on a statute, set "legal_basis" to {{"source_id": "...", "article": "..."}}
+using only these source IDs: {sources}. Otherwise set it to null.
 If several documents are given, also compare them with each other. When one document
 grants a right or sets an obligation that another document contradicts or leaves
 unaddressed (for example, a licence to work product in one document and no ownership
@@ -35,7 +40,7 @@ document's document_id, clause_ref and a quote copied character for character fr
 that clause. Otherwise set "conflict_with" to null.
 
 Return JSON only, in this shape:
-{{"findings": [{{"title": "...", "severity": "high|medium|low", "document_id": "...", "clause_ref": "...", "quote": "...", "conflict_with": null, "explanation": "..."}}]}}
+{{"findings": [{{"title": "...", "severity": "high|medium|low", "document_id": "...", "clause_ref": "...", "quote": "...", "conflict_with": null, "legal_basis": null, "explanation": "..."}}]}}
 
 Clauses:
 {context}
@@ -70,6 +75,23 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _research_basis(basis: dict) -> dict:
+    """Checks that the cited article exists in the official text. Failures are recorded, not raised."""
+    source_id = basis.get("source_id")
+    article = str(basis.get("article", ""))
+    if source_id not in sources.SOURCES:
+        return {"status": "unknown_source", "source_id": source_id, "article": article}
+    try:
+        source = sources.load_source(source_id)
+    except Exception as e:  # network, HTTP or parse error: the review still runs
+        return {"status": "source_unavailable", "source_id": source_id, "article": article,
+                "error": type(e).__name__}
+    excerpt = sources.find_article(source, article)
+    return {"status": "found" if excerpt else "not_found", "source_id": source_id,
+            "title": source["title"], "url": source["url"], "checked_at": source["checked_at"],
+            "article": article, "excerpt": excerpt}
+
+
 def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], str]]):
     def orchestrator(state: ReviewState) -> dict:
         return {"plan": PLAN}
@@ -83,12 +105,19 @@ def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], 
         return {"context": "\n".join(lines)}
 
     def legal_agent(state: ReviewState) -> dict:
-        data = _parse_json(analyze(LEGAL_PROMPT.format(task=state["task"], context=state["context"])))
+        source_list = ", ".join(f'{k} ({v["title"]})' for k, v in sources.SOURCES.items())
+        data = _parse_json(analyze(LEGAL_PROMPT.format(task=state["task"], context=state["context"],
+                                                       sources=source_list)))
         return {"raw_findings": data.get("findings", [])}
 
     def research_agent(state: ReviewState) -> dict:
-        # TODO: search official legal sources and record the check date
-        return {}
+        findings = []
+        for raw in state.get("raw_findings", []):
+            item = dict(raw)
+            if raw.get("legal_basis"):
+                item["research"] = _research_basis(raw["legal_basis"])
+            findings.append(item)
+        return {"raw_findings": findings}
 
     def verification_agent(state: ReviewState) -> dict:
         clauses = {(d["id"], c["ref"]): c["text"] for d in state["documents"] for c in d["clauses"]}

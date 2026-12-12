@@ -7,12 +7,13 @@ An agent-based system for law firm document work: upload contracts, extract numb
 ## What works now
 1. Upload a PDF, DOCX, TXT or MD contract. Numbered clauses are extracted with page numbers.
 2. Select one or more documents and run a review. The analysis model (Gemini) proposes findings. With several documents it also compares them and can report a conflict between clauses.
-3. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
-4. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
-5. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The decision is written to the audit log.
-6. Tenant isolation in PostgreSQL: Row-Level Security returns only the current tenant's rows, even for a direct SQL query. The API role cannot bypass it, and the audit log is append-only.
+3. Research: if a finding cites a statute article (GDPR, US Copyright Act), the code checks that the article exists in the official text. The check date and an excerpt are shown. A missing or unreachable source is marked, and the review still runs.
+4. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
+5. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
+6. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The decision is written to the audit log.
+7. Tenant isolation in PostgreSQL: Row-Level Security returns only the current tenant's rows, even for a direct SQL query. The API role cannot bypass it, and the audit log is append-only.
 
-Not yet: research against official legal sources, LangGraph checkpoints in PostgreSQL (paused reviews are lost on API restart), local model (Ollama).
+Not yet: local model (Ollama), LangGraph checkpoints in PostgreSQL (a paused review is lost on API restart). The official-source fetch is tested with fake text so far; a live run is still to be done.
 
 ## Structure
 ```
@@ -81,6 +82,7 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 - A real PDF (fictional contract in `services/api/tests/fixtures`) yields numbered clauses.
 - A review waits for the lawyer's decision. Approve and reject resume the paused graph; a second decision is refused.
 - A `local_only` tenant gets 501.
+- Research: a cited article is found, missing, or its source is unavailable (fake text, no network).
 - RLS (tests/test_rls.py): without a tenant context no rows are visible; another tenant's rows stay hidden even with an explicit filter; inserts for another tenant are refused; the API role cannot delete audit entries.
 
 ## Next
