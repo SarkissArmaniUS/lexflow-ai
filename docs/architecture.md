@@ -1,31 +1,40 @@
 # LexFlow AI Architecture
 
 ## Components
-- **apps/web**: admin panel on Next.js + TypeScript: documents, requests, reviews, audit log.
-- **services/api**: FastAPI: REST, tenants, request routing, audit log.
-- **services/agents**: LangGraph: Orchestrator, Document, Legal, Research, Verification, Human Review.
+- **apps/web**: admin panel on Next.js + TypeScript: documents, reviews, requests, audit log.
+- **services/api**: FastAPI: REST, tenants, routing, document ingest, LLM clients, audit log.
+- **services/agents**: LangGraph review graph: Orchestrator, Document, Legal, Research (placeholder), Verification, Human Review.
 - **knowledge/demo**: fictional documents for the demo.
-- **infrastructure/docker**: PostgreSQL with pgvector (connected at the database stage).
+- **infrastructure/docker**: PostgreSQL with pgvector (next stage).
+
+## Review flow
+1. Upload: text is extracted from PDF, DOCX, TXT or MD. Numbered clauses are stored with page numbers.
+2. Orchestrator builds the plan. Document agent prepares clause context with IDs.
+3. Legal agent (Gemini) returns findings as JSON, each with document ID, clause ref and a quote.
+4. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
+5. Verification (Claude): confirms the clause supports the finding. Unsupported findings are rejected.
+6. Human review: status "awaiting_human_approval" until a lawyer approves or rejects.
 
 ## Inputs and outputs
-| Module | Input | Output | Skeleton status |
+| Module | Input | Output | Status |
 |---|---|---|---|
-| Document upload | PDF/DOCX, tenant | Document record, version 1 | Done; text extraction is TODO (DocParseAI) |
-| Editing | New text | New version, audit entry | Done |
+| Document upload | PDF/DOCX/TXT/MD, tenant | Clauses with numbers and pages | Done |
+| Editing | New text | New version, re-parsed clauses | Done |
+| Contract review | Task + document IDs | Verified findings, rejected findings, status | Done (one path) |
+| Lawyer decision | approve/reject + reviewer | Final status, audit entry | Done |
 | Client requests | Form + consent | Request with consent metadata | Done |
-| Contract review | Task + document IDs | Report, status "awaiting lawyer" | Placeholder graph |
-| Lawyer decision | approve/reject + comment | Final status, audit entry | Done |
-| Audit log | Any action | Entries for the tenant | Done (in memory) |
+| Audit log | Any action | Entries per tenant | Done (in memory) |
 
 ## Principles
-1. **Tenant isolation.** The tenant comes from the header and is validated. A document from another tenant returns 404.
-2. **Human in the loop.** A review is not final without a lawyer's decision.
-3. **Policy-based routing.** A tenant with `local_only` never sends data to the cloud. When in doubt, the route is local.
-4. **Audit log.** Every action is recorded with actor, time and route.
+1. **Tenant isolation.** The tenant comes from the header and is validated. Another tenant's document returns 404.
+2. **Quotes or nothing.** A finding without a quote that exists in the clause is rejected.
+3. **Two providers.** Analysis and verification use different models.
+4. **Human in the loop.** A review is not final without a lawyer's decision.
+5. **Policy-based routing.** `local_only` tenants never reach cloud models. When in doubt, the route is local.
+6. **Audit log.** Every action is recorded with actor, time and route.
 
 ## Not implemented yet
+- Research agent: official sources, edition check, check dates.
 - PostgreSQL instead of memory, and Row-Level Security.
-- Text extraction via DocParseAI.
-- Real agent nodes and quote verification.
-- `interrupt()` in LangGraph to wait for the lawyer.
-- Ollama connection on the local model (last step).
+- Local model (Ollama) for `local_only` tenants.
+- `interrupt()` in LangGraph for a true pause (the lawyer currently acts through the API).

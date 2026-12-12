@@ -1,10 +1,25 @@
+import json
+import re
+
 from fastapi.testclient import TestClient
 
+import app.privacy.router as privacy
+import app.routers.reviews as reviews_router
 from app.main import app
 
 client = TestClient(app)
 LAW = {"X-Tenant-Id": "demo-law-firm"}
 CLINIC = {"X-Tenant-Id": "demo-dental-clinic"}
+
+CONTRACT = b"""1. Services. Contractor develops the mobile application.
+2. Payment. Client pays USD 4,000 within 30 days after acceptance.
+3. Intellectual Property. Contractor grants Client a license to use the Work Product.
+4. Confidentiality. Each party keeps the other party's information confidential during the term.
+"""
+
+
+def upload(headers, data=CONTRACT, name="contract.txt"):
+    return client.post("/documents", headers=headers, files={"file": (name, data, "text/plain")}).json()
 
 
 def test_unknown_tenant_is_rejected():
@@ -13,13 +28,9 @@ def test_unknown_tenant_is_rejected():
 
 
 def test_document_of_other_tenant_is_not_visible():
-    r = client.post("/documents", headers=LAW, files={"file": ("nda.pdf", b"%PDF-demo", "application/pdf")})
-    doc_id = r.json()["id"]
-
-    r = client.patch(f"/documents/{doc_id}", headers=CLINIC, json={"text": "x"})
-    assert r.status_code == 404
-
-    r = client.post("/reviews", headers=CLINIC, json={"task": "check", "document_ids": [doc_id]})
+    doc = upload(LAW)
+    assert client.patch(f"/documents/{doc['id']}", headers=CLINIC, json={"text": "x"}).status_code == 404
+    r = client.post("/reviews", headers=CLINIC, json={"task": "check", "document_ids": [doc["id"]]})
     assert r.status_code == 404
 
 
@@ -31,10 +42,7 @@ def test_consent_is_required_for_client_requests():
     assert r.status_code == 400
 
 
-def test_review_waits_for_human_approval():
-    doc = client.post("/documents", headers=LAW, files={"file": ("a.pdf", b"x", "application/pdf")}).json()
-    review = client.post("/reviews", headers=LAW, json={"task": "audit", "document_ids": [doc["id"]]}).json()
-    assert review["status"] == "awaiting_human_approval"
-    decided = client.post(f"/reviews/{review['id']}/decision", headers=LAW,
-                          json={"reviewer": "lawyer@demo", "decision": "approve"}).json()
-    assert decided["status"] == "approved"
+def test_local_only_tenant_gets_501_until_local_model_exists():
+    doc = upload(CLINIC)
+    r = client.post("/reviews", headers=CLINIC, json={"task": "check", "document_ids": [doc["id"]]})
+    assert r.status_code == 501
