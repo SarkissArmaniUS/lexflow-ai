@@ -9,7 +9,7 @@ An agent-based system for law firm document work: upload contracts, extract numb
 2. Select one or more documents and run a review. The analysis model (Gemini) proposes findings. With several documents it also compares them and can report a conflict between clauses.
 3. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
 4. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
-5. A lawyer approves or rejects the review. The decision is written to the audit log.
+5. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The decision is written to the audit log.
 6. Tenant isolation: another tenant's documents return 404.
 
 Not yet: research against official legal sources, PostgreSQL with RLS, local model (Ollama).
@@ -78,7 +78,7 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 - Consent is required for client requests.
 - Only quotes found in the cited clause survive verification. A cross-document conflict survives only if both quotes are found.
 - A real PDF (fictional contract in `services/api/tests/fixtures`) yields numbered clauses.
-- A review waits for the lawyer's decision.
+- A review waits for the lawyer's decision. Approve and reject resume the paused graph; a second decision is refused.
 - A `local_only` tenant gets 501.
 
 ## Next

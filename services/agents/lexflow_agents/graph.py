@@ -4,15 +4,22 @@ Orchestrator -> Document -> Legal -> Research -> Verification -> Human Review.
 
 The analysis model proposes findings. Verification checks every quote against the
 cited clause in code, then asks a second model to confirm support. Nothing is final
-until a lawyer decides. Research is a placeholder: no official sources are fetched yet.
+until a lawyer decides: the graph pauses with interrupt() and resumes with the decision.
+Research is a placeholder: no official sources are fetched yet.
 """
 import json
 import re
 from typing import Callable, Optional, TypedDict
 
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
+from langgraph.types import Command, interrupt
 
 PLAN = ["document_extraction", "legal_analysis", "research", "verification", "human_review"]
+
+# Holds graph state between requests while a review waits for the lawyer.
+# Process memory for now; PostgreSQL checkpointer replaces it in the database step.
+CHECKPOINTER = MemorySaver()
 
 LEGAL_PROMPT = """You are reviewing contracts for a law firm. Task: {task}
 
@@ -51,6 +58,7 @@ class ReviewState(TypedDict, total=False):
     rejected: list[dict]
     plan: list[str]
     status: str
+    decision: dict
 
 
 def _parse_json(text: str):
@@ -129,7 +137,10 @@ def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], 
         return {"findings": findings, "rejected": rejected}
 
     def human_review(state: ReviewState) -> dict:
-        return {"status": "awaiting_human_approval"}
+        # Pause the graph here until the lawyer decides (see resume_review).
+        decision = interrupt({"status": "awaiting_human_approval"})
+        status = "approved" if decision.get("decision") == "approve" else "rejected"
+        return {"status": status, "decision": decision}
 
     graph = StateGraph(ReviewState)
     nodes = [
@@ -146,14 +157,29 @@ def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], 
     for (a, _), (b, _) in zip(nodes, nodes[1:]):
         graph.add_edge(a, b)
     graph.add_edge("human_review", END)
-    return graph.compile()
+    return graph.compile(checkpointer=CHECKPOINTER)
 
 
-def run_review(task: str, documents: list[dict], analyze, verify=None) -> dict:
-    out = build_graph(analyze, verify).invoke({"task": task, "documents": documents})
+def _summary(out: dict, status: str) -> dict:
     return {
         "plan": out.get("plan", []),
         "findings": out.get("findings", []),
         "rejected": out.get("rejected", []),
-        "status": out.get("status", ""),
+        "status": status,
+        "decision": out.get("decision"),
     }
+
+
+def run_review(task: str, documents: list[dict], analyze, verify=None, thread_id: str = "") -> dict:
+    graph = build_graph(analyze, verify)
+    out = graph.invoke({"task": task, "documents": documents}, {"configurable": {"thread_id": thread_id}})
+    if "__interrupt__" in out:
+        return _summary(out, "awaiting_human_approval")
+    return _summary(out, out.get("status", ""))
+
+
+def resume_review(thread_id: str, decision: dict, analyze=None, verify=None) -> dict:
+    # Nodes before the pause are not run again; the saved state is continued.
+    graph = build_graph(analyze or (lambda prompt: ""), verify)
+    out = graph.invoke(Command(resume=decision), {"configurable": {"thread_id": thread_id}})
+    return _summary(out, out.get("status", ""))

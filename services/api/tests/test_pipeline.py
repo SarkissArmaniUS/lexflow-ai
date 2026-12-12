@@ -131,3 +131,21 @@ def test_cross_document_conflict_quote_is_verified(cloud_enabled, monkeypatch):
     review = r.json()
     assert [f["title"] for f in review["findings"]] == ["No IP ownership in NDA"]
     assert [f["title"] for f in review["rejected"]] == ["Invented conflict"]
+
+
+def test_lawyer_rejection_resumes_the_paused_graph(cloud_enabled):
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    review = client.post("/reviews", headers=LAW, json={"task": "IP review", "document_ids": [doc["id"]]}).json()
+    assert review["status"] == "awaiting_human_approval"
+    decided = client.post(f"/reviews/{review['id']}/decision", headers=LAW,
+                          json={"reviewer": "lawyer@demo", "decision": "reject", "comment": "Wrong clause"}).json()
+    assert decided["status"] == "rejected"
+    assert decided["decision"]["comment"] == "Wrong clause"
+
+
+def test_second_decision_is_refused(cloud_enabled):
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    review = client.post("/reviews", headers=LAW, json={"task": "IP review", "document_ids": [doc["id"]]}).json()
+    url = f"/reviews/{review['id']}/decision"
+    assert client.post(url, headers=LAW, json={"reviewer": "a", "decision": "approve"}).status_code == 200
+    assert client.post(url, headers=LAW, json={"reviewer": "b", "decision": "reject"}).status_code == 409

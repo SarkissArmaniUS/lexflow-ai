@@ -8,7 +8,7 @@ from app.llm.gemini import LLMUnavailable, generate_json
 from app.privacy.router import choose_route
 from app.store import audit, documents, latest_version, new_id, now, reviews
 from app.tenants import get_tenant
-from lexflow_agents.graph import run_review
+from lexflow_agents.graph import resume_review, run_review
 
 router = APIRouter(prefix="/reviews", tags=["contract reviews"])
 
@@ -49,8 +49,10 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
         raise HTTPException(status_code=400, detail="Second check needs ANTHROPIC_API_KEY in .env")
     verify = generate_text if body.second_check else None
 
+    review_id = new_id("rev")  # also the LangGraph thread id, so the paused graph can be resumed
     try:
-        result = run_review(task=body.task, documents=docs, analyze=generate_json, verify=verify)
+        result = run_review(task=body.task, documents=docs, analyze=generate_json, verify=verify,
+                            thread_id=review_id)
     except LLMUnavailable as e:
         raise HTTPException(status_code=503, detail=f"Model temporarily unavailable: {e}")
     except RuntimeError as e:  # missing API key
@@ -60,7 +62,6 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
     except ValueError as e:  # model returned something that is not valid JSON
         raise HTTPException(status_code=502, detail=f"Model returned invalid JSON: {e}")
 
-    review_id = new_id("rev")
     reviews[review_id] = {
         "id": review_id,
         "tenant": tenant,
@@ -94,7 +95,9 @@ def decide(review_id: str, body: DecisionIn, tenant: str = Depends(get_tenant)):
         raise HTTPException(status_code=409, detail="Review is not waiting for approval")
     if body.decision not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="decision must be approve or reject")
-    review["decision"] = {"by": body.reviewer, "decision": body.decision, "comment": body.comment, "at": now()}
-    review["status"] = "approved" if body.decision == "approve" else "rejected"
+    decision = {"by": body.reviewer, "decision": body.decision, "comment": body.comment, "at": now()}
+    result = resume_review(review_id, decision)  # continues the graph paused at human_review
+    review["decision"] = decision
+    review["status"] = result["status"]
     audit(tenant, body.reviewer, f"review.{body.decision}", details={"review_id": review_id})
     return review

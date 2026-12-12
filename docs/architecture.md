@@ -13,7 +13,7 @@
 3. Legal agent (Gemini) returns findings as JSON, each with document ID, clause ref and a quote.
 4. Verification (code): the quote must appear in the cited clause. Otherwise the finding is rejected with a reason.
 5. Optional verification (Claude Haiku, off by default): confirms the clause supports the finding. Unsupported findings are rejected.
-6. Human review: status "awaiting_human_approval" until a lawyer approves or rejects.
+6. Human review: the graph pauses with LangGraph `interrupt()` in status "awaiting_human_approval". The lawyer's decision resumes it, and the decision is written to the audit log.
 
 ## Inputs and outputs
 | Module | Input | Output | Status |
@@ -37,4 +37,3 @@
 - Research agent: official sources, edition check, check dates.
 - PostgreSQL instead of memory, and Row-Level Security.
 - Local model (Ollama) for `local_only` tenants.
-- `interrupt()` in LangGraph for a true pause (the lawyer currently acts through the API).
