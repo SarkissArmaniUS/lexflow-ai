@@ -1,10 +1,12 @@
-"""Temporary in-memory storage. Replaced by Postgres repositories with RLS."""
+"""Temporary in-memory storage. Will be replaced by Postgres repositories with RLS."""
 import itertools
 from datetime import datetime, timezone
 
-# Tenant policy: local_only means data never leaves the local machine
+# Tenant policy.
+# cloud_allowed: fictional or non-sensitive data only; cloud models may be used.
+# local_only: data never leaves the local machine.
 TENANTS = {
-    "demo-law-firm": {"name": "Demo Law Firm", "policy": "local_only"},
+    "demo-law-firm": {"name": "Demo Law Firm", "policy": "cloud_allowed"},
     "demo-dental-clinic": {"name": "Demo Dental Clinic", "policy": "local_only"},
 }
 
@@ -22,6 +24,10 @@ def new_id(prefix: str) -> str:
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def latest_version(doc: dict) -> dict:
+    return doc["versions"][-1]
 
 
 def audit(tenant: str, actor: str, action: str, route: str | None = None, details: dict | None = None) -> None:

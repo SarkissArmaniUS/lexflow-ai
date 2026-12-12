@@ -1,0 +1,73 @@
+import json
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.privacy.router as privacy
+import app.routers.reviews as reviews_router
+from app.main import app
+from app.ingest.parse import split_clauses
+
+client = TestClient(app)
+LAW = {"X-Tenant-Id": "demo-law-firm"}
+
+CONTRACT = b"""1. Services. Contractor develops the mobile application.
+2. Payment. Client pays USD 4,000 within 30 days after acceptance.
+3. Intellectual Property. Contractor grants Client a license to use the Work Product.
+4. Confidentiality. Each party keeps the other party's information confidential during the term.
+"""
+
+
+def fake_analyze(prompt: str) -> str:
+    doc_id = re.search(r"document_id=(doc_\d+)", prompt).group(1)
+    return json.dumps({"findings": [
+        {"title": "IP ownership unclear", "severity": "high", "document_id": doc_id, "clause_ref": "3",
+         "quote": "grants Client a license to use the Work Product", "explanation": "License only, no assignment"},
+        {"title": "Invented payment term", "severity": "high", "document_id": doc_id, "clause_ref": "2",
+         "quote": "Client pays USD 9,999 in advance", "explanation": "Not in the document"},
+    ]})
+
+
+def fake_verify(prompt: str) -> str:
+    return json.dumps({"supported": True, "reason": "clause supports the finding"})
+
+
+@pytest.fixture
+def cloud_enabled(monkeypatch):
+    monkeypatch.setattr(privacy, "CLOUD_LLM_ENABLED", True)
+    monkeypatch.setattr(reviews_router, "generate_json", fake_analyze)
+    monkeypatch.setattr(reviews_router, "generate_text", fake_verify)
+
+
+def test_split_clauses_keeps_numbers_and_wrapped_lines():
+    clauses = split_clauses(["1. Services. First line\ncontinues here.\n2. Payment. Net 30."])
+    assert clauses[0]["ref"] == "1"
+    assert clauses[0]["text"] == "Services. First line continues here."
+    assert clauses[1]["ref"] == "2"
+
+
+def test_upload_parses_clauses():
+    r = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")})
+    assert r.status_code == 200
+    assert [c["ref"] for c in r.json()["versions"][-1]["clauses"]] == ["1", "2", "3", "4"]
+
+
+def test_review_keeps_only_quotes_found_in_the_document(cloud_enabled):
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    r = client.post("/reviews", headers=LAW, json={"task": "IP review", "document_ids": [doc["id"]]})
+    assert r.status_code == 200
+    review = r.json()
+    assert [f["title"] for f in review["findings"]] == ["IP ownership unclear"]
+    assert review["findings"][0]["verification"] == "quote_matched"
+    assert review["findings"][0]["second_model"] == "supported"
+    assert [f["title"] for f in review["rejected"]] == ["Invented payment term"]
+    assert review["status"] == "awaiting_human_approval"
+
+
+def test_lawyer_decision_finalizes_review(cloud_enabled):
+    doc = client.post("/documents", headers=LAW, files={"file": ("c.txt", CONTRACT, "text/plain")}).json()
+    review = client.post("/reviews", headers=LAW, json={"task": "IP review", "document_ids": [doc["id"]]}).json()
+    decided = client.post(f"/reviews/{review['id']}/decision", headers=LAW,
+                          json={"reviewer": "lawyer@demo", "decision": "approve"}).json()
+    assert decided["status"] == "approved"

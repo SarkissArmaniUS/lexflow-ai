@@ -1,7 +1,7 @@
 """Request routing: local model or cloud.
 
-The decision is made by tenant policy, not by content.
-Regular expressions are a second line of defense. When in doubt, route locally (fail closed).
+The decision is made by tenant policy first. Regular expressions are a second line of
+defense and can only move a request from cloud to local. When in doubt, route locally.
 """
 import re
 
@@ -16,9 +16,9 @@ PII_PATTERNS = [
 ]
 
 
-def choose_route(tenant: str, text: str, public_source: bool = False) -> str:
+def choose_route(tenant: str, text: str) -> str:
     policy = TENANTS[tenant]["policy"]
-    if not CLOUD_LLM_ENABLED or policy != "cloud_allowed" or not public_source:
+    if not CLOUD_LLM_ENABLED or policy != "cloud_allowed":
         return "local"
     if any(re.search(p, text) for p in PII_PATTERNS):
         return "local"

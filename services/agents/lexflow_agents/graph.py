@@ -1,56 +1,120 @@
-"""LexFlow agent graph. Placeholder nodes are marked TODO and return no findings.
+"""LexFlow review graph.
 
 Orchestrator -> Document -> Legal -> Research -> Verification -> Human Review.
-Human Review stays the last step: the report is not final without a lawyer's decision.
+
+The analysis model proposes findings. Verification checks every quote against the
+cited clause in code, then asks a second model to confirm support. Nothing is final
+until a lawyer decides. Research is a placeholder: no official sources are fetched yet.
 """
-from typing import TypedDict
+import json
+import re
+from typing import Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+PLAN = ["document_extraction", "legal_analysis", "research", "verification", "human_review"]
+
+LEGAL_PROMPT = """You are reviewing contracts for a law firm. Task: {task}
+
+Use ONLY the clauses below. Do not invent terms. If an expected term is missing,
+report it with clause_ref and quote set to null.
+For each issue, copy the quote character for character from the clause text and give
+its document_id and clause_ref.
+
+Return JSON only, in this shape:
+{{"findings": [{{"title": "...", "severity": "high|medium|low", "document_id": "...", "clause_ref": "...", "quote": "...", "explanation": "..."}}]}}
+
+Clauses:
+{context}
+"""
+
+VERIFY_PROMPT = """Does the clause below support the finding? Answer JSON only:
+{{"supported": true or false, "reason": "..."}}
+
+Clause: {clause}
+Finding: {finding}
+"""
+
 
 class ReviewState(TypedDict, total=False):
-    tenant: str
     task: str
-    document_ids: list[str]
-    plan: list[str]
+    documents: list[dict]
+    context: str
+    raw_findings: list[dict]
     findings: list[dict]
+    rejected: list[dict]
+    plan: list[str]
     status: str
 
 
-PLAN = ["document_extraction", "legal_analysis", "research", "verification", "human_review"]
+def _parse_json(text: str):
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    return json.loads(cleaned)
 
 
-def orchestrator(state: ReviewState) -> dict:
-    return {"plan": PLAN}
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def document_agent(state: ReviewState) -> dict:
-    # TODO: extract terms via DocParseAI
-    return {}
+def build_graph(analyze: Callable[[str], str], verify: Callable[[str], str]):
+    def orchestrator(state: ReviewState) -> dict:
+        return {"plan": PLAN}
 
+    def document_agent(state: ReviewState) -> dict:
+        lines = [
+            f'[document_id={d["id"]} title="{d["title"]}" clause={c["ref"]} page={c["page"]}] {c["text"]}'
+            for d in state["documents"]
+            for c in d["clauses"]
+        ]
+        return {"context": "\n".join(lines)}
 
-def legal_agent(state: ReviewState) -> dict:
-    # TODO: detect disputed clauses and contradictions between documents
-    return {}
+    def legal_agent(state: ReviewState) -> dict:
+        data = _parse_json(analyze(LEGAL_PROMPT.format(task=state["task"], context=state["context"])))
+        return {"raw_findings": data.get("findings", [])}
 
+    def research_agent(state: ReviewState) -> dict:
+        # TODO: search official legal sources and record the check date
+        return {}
 
-def research_agent(state: ReviewState) -> dict:
-    # TODO: search legal norms in official sources, recording the check date
-    return {}
+    def verification_agent(state: ReviewState) -> dict:
+        clauses = {(d["id"], c["ref"]): c["text"] for d in state["documents"] for c in d["clauses"]}
+        findings: list[dict] = []
+        rejected: list[dict] = []
+        for raw in state.get("raw_findings", []):
+            item = dict(raw)
+            quote = raw.get("quote")
+            if quote is None:
+                # Missing-term finding: nothing to quote, so it is shown as not quote-checked
+                item["verification"] = "missing_term_not_quote_checked"
+                findings.append(item)
+                continue
+            clause_text = clauses.get((raw.get("document_id"), raw.get("clause_ref")))
+            if clause_text is None:
+                rejected.append({**raw, "reason": "clause reference not found in the documents"})
+                continue
+            if _norm(quote) not in _norm(clause_text):
+                rejected.append({**raw, "reason": "quote does not appear in the cited clause"})
+                continue
+            item["verification"] = "quote_matched"
+            try:
+                check = _parse_json(verify(VERIFY_PROMPT.format(clause=clause_text,
+                                                                 finding=raw.get("explanation", ""))))
+            except Exception:
+                item["second_model"] = "unavailable"
+                findings.append(item)
+                continue
+            if not check.get("supported"):
+                item["second_model"] = "not_supported"
+                rejected.append({**item, "reason": "second model: clause does not support the finding"})
+                continue
+            item["second_model"] = "supported"
+            findings.append(item)
+        return {"findings": findings, "rejected": rejected}
 
+    def human_review(state: ReviewState) -> dict:
+        return {"status": "awaiting_human_approval"}
 
-def verification_agent(state: ReviewState) -> dict:
-    # TODO: check that every quote exists in the document text
-    return {"findings": []}
-
-
-def human_review(state: ReviewState) -> dict:
-    # TODO: use interrupt() in LangGraph to wait for the lawyer's decision
-    return {"status": "awaiting_human_approval"}
-
-
-def build_graph():
-    g = StateGraph(ReviewState)
+    graph = StateGraph(ReviewState)
     nodes = [
         ("orchestrator", orchestrator),
         ("document_agent", document_agent),
@@ -60,18 +124,19 @@ def build_graph():
         ("human_review", human_review),
     ]
     for name, fn in nodes:
-        g.add_node(name, fn)
-    g.set_entry_point("orchestrator")
+        graph.add_node(name, fn)
+    graph.set_entry_point("orchestrator")
     for (a, _), (b, _) in zip(nodes, nodes[1:]):
-        g.add_edge(a, b)
-    g.add_edge("human_review", END)
-    return g.compile()
+        graph.add_edge(a, b)
+    graph.add_edge("human_review", END)
+    return graph.compile()
 
 
-def run_review(tenant: str, task: str, document_ids: list[str]) -> dict:
-    out = build_graph().invoke({"tenant": tenant, "task": task, "document_ids": document_ids})
+def run_review(task: str, documents: list[dict], analyze, verify) -> dict:
+    out = build_graph(analyze, verify).invoke({"task": task, "documents": documents})
     return {
         "plan": out.get("plan", []),
         "findings": out.get("findings", []),
-        "status": out.get("status", "awaiting_human_approval"),
+        "rejected": out.get("rejected", []),
+        "status": out.get("status", ""),
     }

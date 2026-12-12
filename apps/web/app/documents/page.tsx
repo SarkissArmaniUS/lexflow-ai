@@ -1,32 +1,62 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { FormEvent, useEffect, useState } from "react";
+import { apiFetch, apiUpload } from "@/lib/api";
 
-type Doc = { id: string; title: string; versions: { version: number; note: string }[] };
+type Version = { version: number; note: string; clauses: { ref: string }[] };
+type Doc = { id: string; title: string; versions: Version[] };
 
 export default function DocumentsPage() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    apiFetch<Doc[]>("/documents").then(setDocs).catch((e) => setError(String(e)));
-  }, []);
+  const load = () => apiFetch<Doc[]>("/documents").then(setDocs).catch((e) => setError(String(e)));
+  useEffect(() => { load(); }, []);
+
+  async function upload(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const input = e.currentTarget.elements.namedItem("file") as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    setBusy(true);
+    setError(null);
+    try {
+      await apiUpload("/documents", form);
+      e.currentTarget.reset();
+      await load();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <>
       <h1>Documents</h1>
       {error && <p className="error">{error}</p>}
+      <form className="card" onSubmit={upload}>
+        <input type="file" name="file" accept=".pdf,.docx,.txt,.md" required />
+        <button type="submit" disabled={busy}>{busy ? "Uploading..." : "Upload"}</button>
+        <p className="muted">Numbered clauses (1., 2., ...) are extracted for review and quoting.</p>
+      </form>
       <table>
-        <thead><tr><th>Title</th><th>Versions</th><th>Status</th></tr></thead>
+        <thead><tr><th>Title</th><th>Versions</th><th>Clauses</th><th>Status</th></tr></thead>
         <tbody>
-          {docs.map((d) => (
-            <tr key={d.id}>
-              <td>{d.title}</td>
-              <td>{d.versions.length}</td>
-              <td>{d.versions[d.versions.length - 1].note}</td>
-            </tr>
-          ))}
+          {docs.map((d) => {
+            const latest = d.versions[d.versions.length - 1];
+            return (
+              <tr key={d.id}>
+                <td>{d.title}</td>
+                <td>{d.versions.length}</td>
+                <td>{latest.clauses.length}</td>
+                <td>{latest.note}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       {docs.length === 0 && !error && <p className="muted">No documents yet.</p>}
