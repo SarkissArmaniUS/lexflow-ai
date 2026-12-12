@@ -20,7 +20,7 @@ CONTRACT = b"""1. Services. Contractor develops the mobile application.
 
 
 def fake_analyze(prompt: str) -> str:
-    doc_id = re.search(r"document_id=(doc_\d+)", prompt).group(1)
+    doc_id = re.search(r"document_id=(doc_[0-9a-f]+)", prompt).group(1)
     return json.dumps({"findings": [
         {"title": "IP ownership unclear", "severity": "high", "document_id": doc_id, "clause_ref": "3",
          "quote": "grants Client a license to use the Work Product", "explanation": "License only, no assignment"},

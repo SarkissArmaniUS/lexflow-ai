@@ -10,9 +10,9 @@ An agent-based system for law firm document work: upload contracts, extract numb
 3. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
 4. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
 5. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The decision is written to the audit log.
-6. Tenant isolation: another tenant's documents return 404.
+6. Tenant isolation in PostgreSQL: Row-Level Security returns only the current tenant's rows, even for a direct SQL query. The API role cannot bypass it, and the audit log is append-only.
 
-Not yet: research against official legal sources, PostgreSQL with RLS, local model (Ollama).
+Not yet: research against official legal sources, LangGraph checkpoints in PostgreSQL (paused reviews are lost on API restart), local model (Ollama).
 
 ## Structure
 ```
@@ -20,7 +20,7 @@ apps/web            Next.js + TypeScript (admin panel)
 services/api        FastAPI: REST, tenants, routing, ingest, LLM clients
 services/agents     LangGraph review graph
 knowledge/demo      fictional documents
-infrastructure      Docker (PostgreSQL + pgvector, next stage)
+infrastructure      Docker Compose (PostgreSQL 16 + pgvector) and db/init.sql (schema, RLS)
 docs                architecture
 ```
 
@@ -46,8 +46,9 @@ After you pull new changes, run `pip install -r requirements.txt` again: depende
 
 ### 3. Run everything
 ```bash
+docker compose -f infrastructure/docker/docker-compose.yml up -d   # PostgreSQL; schema is created on first start
 npm run dev       # backend first, waits for /health, then frontend
-npm run check     # backend tests and frontend type check
+npm run check     # backend tests (need the database from docker compose) and frontend type check
 ```
 Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 
@@ -80,6 +81,7 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 - A real PDF (fictional contract in `services/api/tests/fixtures`) yields numbered clauses.
 - A review waits for the lawyer's decision. Approve and reject resume the paused graph; a second decision is refused.
 - A `local_only` tenant gets 501.
+- RLS (tests/test_rls.py): without a tenant context no rows are visible; another tenant's rows stay hidden even with an explicit filter; inserts for another tenant are refused; the API role cannot delete audit entries.
 
 ## Next
 See `docs/architecture.md`, section "Not implemented yet".

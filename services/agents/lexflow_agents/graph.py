@@ -181,5 +181,8 @@ def run_review(task: str, documents: list[dict], analyze, verify=None, thread_id
 def resume_review(thread_id: str, decision: dict, analyze=None, verify=None) -> dict:
     # Nodes before the pause are not run again; the saved state is continued.
     graph = build_graph(analyze or (lambda prompt: ""), verify)
-    out = graph.invoke(Command(resume=decision), {"configurable": {"thread_id": thread_id}})
+    config = {"configurable": {"thread_id": thread_id}}
+    if not graph.get_state(config).next:  # nothing is paused under this id (e.g. after a restart)
+        raise LookupError(f"no paused review for thread {thread_id}")
+    out = graph.invoke(Command(resume=decision), config)
     return _summary(out, out.get("status", ""))

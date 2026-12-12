@@ -5,7 +5,8 @@
 - **services/api**: FastAPI: REST, tenants, routing, document ingest, LLM clients, audit log.
 - **services/agents**: LangGraph review graph: Orchestrator, Document, Legal, Research (placeholder), Verification, Human Review.
 - **knowledge/demo**: fictional documents for the demo.
-- **infrastructure/docker**: PostgreSQL with pgvector (next stage).
+- **infrastructure/db/init.sql**: schema and Row-Level Security policies (runs once, on the first `docker compose up`).
+- **infrastructure/docker**: PostgreSQL 16 with pgvector.
 
 ## Review flow
 1. Upload: text is extracted from PDF, DOCX, TXT or MD. Numbered clauses are stored with page numbers.
@@ -23,10 +24,10 @@
 | Contract review | Task + document IDs | Verified findings, rejected findings, status | Done (one path) |
 | Lawyer decision | approve/reject + reviewer | Final status, audit entry | Done |
 | Client requests | Form + consent | Request with consent metadata | Done |
-| Audit log | Any action | Entries per tenant | Done (in memory) |
+| Audit log | Any action | Entries per tenant, append-only | Done (PostgreSQL) |
 
 ## Principles
-1. **Tenant isolation.** The tenant comes from the header and is validated. Another tenant's document returns 404.
+1. **Tenant isolation in the database.** The tenant comes from the header and is validated. Each query runs in a transaction where `app.tenant_id` is set, and PostgreSQL Row-Level Security returns only that tenant's rows. The API role cannot bypass RLS, so a bug in the code does not expose another tenant's data. The audit log is append-only for the API role.
 2. **Quotes or nothing.** A finding without a quote that exists in the clause is rejected.
 3. **Two providers, optional second check.** Analysis uses Gemini. A second model (Claude) can be enabled per review and is off by default to save cost.
 4. **Human in the loop.** A review is not final without a lawyer's decision.
@@ -35,5 +36,5 @@
 
 ## Not implemented yet
 - Research agent: official sources, edition check, check dates.
-- PostgreSQL instead of memory, and Row-Level Security.
+- LangGraph checkpoints in PostgreSQL. Paused reviews are kept in process memory, so a review waiting for a lawyer is lost on API restart (the API then says so).
 - Local model (Ollama) for `local_only` tenants.

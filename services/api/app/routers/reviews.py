@@ -2,11 +2,12 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app import repo
 from app.config import ANTHROPIC_API_KEY
 from app.llm.claude import generate_text
 from app.llm.gemini import LLMUnavailable, generate_json
 from app.privacy.router import choose_route
-from app.store import audit, documents, latest_version, new_id, now, reviews
+from app.store import latest_version, new_id, now
 from app.tenants import get_tenant
 from lexflow_agents.graph import resume_review, run_review
 
@@ -29,9 +30,8 @@ class DecisionIn(BaseModel):
 def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
     docs = []
     for doc_id in body.document_ids:
-        doc = documents.get(doc_id)
-        # Isolation: another tenant's document is treated as non-existent
-        if not doc or doc["tenant"] != tenant:
+        doc = repo.get_document(tenant, doc_id)  # RLS: another tenant's document is simply not found
+        if not doc:
             raise HTTPException(status_code=404, detail=f"Document {doc_id} not found")
         clauses = latest_version(doc)["clauses"]
         if not clauses:
@@ -62,9 +62,8 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
     except ValueError as e:  # model returned something that is not valid JSON
         raise HTTPException(status_code=502, detail=f"Model returned invalid JSON: {e}")
 
-    reviews[review_id] = {
+    repo.create_review(tenant, {
         "id": review_id,
-        "tenant": tenant,
         "task": body.task,
         "document_ids": body.document_ids,
         "route": route,
@@ -74,30 +73,35 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
         "rejected": result["rejected"],
         "status": result["status"],
         "decision": None,
-        "created_at": now(),
-    }
-    audit(tenant, "orchestrator", "review.created", route=route,
-          details={"review_id": review_id, "findings": len(result["findings"]), "rejected": len(result["rejected"])})
-    return reviews[review_id]
+    })
+    repo.audit(tenant, "orchestrator", "review.created", route=route,
+               details={"review_id": review_id, "findings": len(result["findings"]),
+                        "rejected": len(result["rejected"])})
+    return repo.get_review(tenant, review_id)
 
 
 @router.get("")
 def list_reviews(tenant: str = Depends(get_tenant)):
-    return [r for r in reviews.values() if r["tenant"] == tenant]
+    return repo.list_reviews(tenant)
 
 
 @router.post("/{review_id}/decision")
 def decide(review_id: str, body: DecisionIn, tenant: str = Depends(get_tenant)):
-    review = reviews.get(review_id)
-    if not review or review["tenant"] != tenant:
+    review = repo.get_review(tenant, review_id)
+    if not review:
         raise HTTPException(status_code=404, detail="Review not found")
     if review["status"] != "awaiting_human_approval":
         raise HTTPException(status_code=409, detail="Review is not waiting for approval")
     if body.decision not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="decision must be approve or reject")
     decision = {"by": body.reviewer, "decision": body.decision, "comment": body.comment, "at": now()}
-    result = resume_review(review_id, decision)  # continues the graph paused at human_review
-    review["decision"] = decision
-    review["status"] = result["status"]
-    audit(tenant, body.reviewer, f"review.{body.decision}", details={"review_id": review_id})
-    return review
+    try:
+        result = resume_review(review_id, decision)  # continues the graph paused at human_review
+    except LookupError:
+        raise HTTPException(
+            status_code=409,
+            detail="The paused review was lost when the API restarted. Run the review again.",
+        )
+    repo.update_review(tenant, review_id, status=result["status"], decision=decision)
+    repo.audit(tenant, body.reviewer, f"review.{body.decision}", details={"review_id": review_id})
+    return repo.get_review(tenant, review_id)
