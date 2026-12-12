@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app import repo
+from app.checkpoints import get_checkpointer
 from app.config import ANTHROPIC_API_KEY
 from app.llm.claude import generate_text
 from app.llm.gemini import LLMUnavailable, generate_json
@@ -52,7 +53,7 @@ def create_review(body: ReviewIn, tenant: str = Depends(get_tenant)):
     review_id = new_id("rev")  # also the LangGraph thread id, so the paused graph can be resumed
     try:
         result = run_review(task=body.task, documents=docs, analyze=generate_json, verify=verify,
-                            thread_id=review_id)
+                            thread_id=review_id, checkpointer=get_checkpointer())
     except LLMUnavailable as e:
         raise HTTPException(status_code=503, detail=f"Model temporarily unavailable: {e}")
     except RuntimeError as e:  # missing API key
@@ -96,7 +97,7 @@ def decide(review_id: str, body: DecisionIn, tenant: str = Depends(get_tenant)):
         raise HTTPException(status_code=400, detail="decision must be approve or reject")
     decision = {"by": body.reviewer, "decision": body.decision, "comment": body.comment, "at": now()}
     try:
-        result = resume_review(review_id, decision)  # continues the graph paused at human_review
+        result = resume_review(review_id, decision, checkpointer=get_checkpointer())  # resumes the paused graph
     except LookupError:
         raise HTTPException(
             status_code=409,

@@ -20,9 +20,6 @@ from lexflow_agents import sources
 
 PLAN = ["document_extraction", "legal_analysis", "research", "verification", "human_review"]
 
-# Holds graph state between requests while a review waits for the lawyer.
-# Process memory for now; PostgreSQL checkpointer replaces it in the database step.
-CHECKPOINTER = MemorySaver()
 
 LEGAL_PROMPT = """You are reviewing contracts for a law firm. Task: {task}
 
@@ -92,7 +89,7 @@ def _research_basis(basis: dict) -> dict:
             "article": article, "excerpt": excerpt}
 
 
-def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], str]]):
+def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], str]], checkpointer=None):
     def orchestrator(state: ReviewState) -> dict:
         return {"plan": PLAN}
 
@@ -186,7 +183,9 @@ def build_graph(analyze: Callable[[str], str], verify: Optional[Callable[[str], 
     for (a, _), (b, _) in zip(nodes, nodes[1:]):
         graph.add_edge(a, b)
     graph.add_edge("human_review", END)
-    return graph.compile(checkpointer=CHECKPOINTER)
+    # The API passes a PostgreSQL checkpointer, so a paused review survives an API restart.
+    # MemorySaver is only the default for unit tests and scripts.
+    return graph.compile(checkpointer=checkpointer or MemorySaver())
 
 
 def _summary(out: dict, status: str) -> dict:
@@ -199,17 +198,18 @@ def _summary(out: dict, status: str) -> dict:
     }
 
 
-def run_review(task: str, documents: list[dict], analyze, verify=None, thread_id: str = "") -> dict:
-    graph = build_graph(analyze, verify)
+def run_review(task: str, documents: list[dict], analyze, verify=None, thread_id: str = "",
+               checkpointer=None) -> dict:
+    graph = build_graph(analyze, verify, checkpointer)
     out = graph.invoke({"task": task, "documents": documents}, {"configurable": {"thread_id": thread_id}})
     if "__interrupt__" in out:
         return _summary(out, "awaiting_human_approval")
     return _summary(out, out.get("status", ""))
 
 
-def resume_review(thread_id: str, decision: dict, analyze=None, verify=None) -> dict:
+def resume_review(thread_id: str, decision: dict, analyze=None, verify=None, checkpointer=None) -> dict:
     # Nodes before the pause are not run again; the saved state is continued.
-    graph = build_graph(analyze or (lambda prompt: ""), verify)
+    graph = build_graph(analyze or (lambda prompt: ""), verify, checkpointer)
     config = {"configurable": {"thread_id": thread_id}}
     if not graph.get_state(config).next:  # nothing is paused under this id (e.g. after a restart)
         raise LookupError(f"no paused review for thread {thread_id}")

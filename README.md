@@ -10,10 +10,10 @@ An agent-based system for law firm document work: upload contracts, extract numb
 3. Research: if a finding cites a statute article (GDPR, US Copyright Act), the code checks that the article exists in the official text. The check date and an excerpt are shown. A missing or unreachable source is marked, and the review still runs.
 4. Verification in code: every quote must appear in the cited clause, otherwise the finding is rejected.
 5. Optional second check with Claude Haiku: confirms that the clause supports the finding. Off by default.
-6. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The decision is written to the audit log.
+6. The review pauses (LangGraph `interrupt()`) until a lawyer approves or rejects it. The paused state is stored in PostgreSQL, so it survives an API restart. The decision is written to the audit log.
 7. Tenant isolation in PostgreSQL: Row-Level Security returns only the current tenant's rows, even for a direct SQL query. The API role cannot bypass it, and the audit log is append-only.
 
-Not yet: local model (Ollama), LangGraph checkpoints in PostgreSQL (a paused review is lost on API restart). The official-source fetch is tested with fake text so far; a live run is still to be done.
+Not yet: local model (Ollama). The official-source fetch is tested with fake text so far; a live run is still to be done.
 
 ## Demo
 A 3–5 minute walkthrough script is in `docs/demo-script.md`. The screenshots go in `docs/screenshots/`.
@@ -66,7 +66,8 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 ## Troubleshooting
 - **"Database is not reachable"**: PostgreSQL is not running. Start Docker Desktop, then run `docker compose -f infrastructure/docker/docker-compose.yml up -d`.
 - **Port 5432 already in use**: a local PostgreSQL is running on your Mac. Stop it, or change the port mapping in `infrastructure/docker/docker-compose.yml` and `DATABASE_URL`. Otherwise the API may connect to the wrong database.
-- **Schema changed but tables look old**: `init.sql` runs only when the database volume is created. Run `docker compose -f infrastructure/docker/docker-compose.yml down -v`, then `up -d` again. This deletes local data.
+- **Schema changed but tables look old**: the SQL files in `infrastructure/db` run only when the database volume is created. Run `docker compose -f infrastructure/docker/docker-compose.yml down -v`, then `up -d` again. This deletes local data.
+- **Upgrading an existing database** (after the checkpoints step): run once `docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -U lexflow -d lexflow -f /docker-entrypoint-initdb.d/02-checkpoints.sql`. Local data is kept.
 - **`docker: command not found`**: install Docker Desktop and restart the terminal.
 
 ## Models, choice and cost
@@ -90,6 +91,7 @@ Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
 - Only quotes found in the cited clause survive verification. A cross-document conflict survives only if both quotes are found.
 - A real PDF (fictional contract in `services/api/tests/fixtures`) yields numbered clauses.
 - A review waits for the lawyer's decision. Approve and reject resume the paused graph; a second decision is refused.
+- A paused review survives an API restart: its state is read back from PostgreSQL.
 - A `local_only` tenant gets 501.
 - Research: a cited article is found, missing, or its source is unavailable (fake text, no network).
 - RLS (tests/test_rls.py): without a tenant context no rows are visible; another tenant's rows stay hidden even with an explicit filter; inserts for another tenant are refused; the API role cannot delete audit entries.
