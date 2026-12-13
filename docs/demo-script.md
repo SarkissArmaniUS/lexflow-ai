@@ -31,5 +31,6 @@ Use only the fictional files in `knowledge/demo/`.
 - Say: "The API role cannot see another tenant's rows, even with a direct SQL query. This is enforced in PostgreSQL, not only in the code."
 
 ## 6. Limits and next steps (30 s)
-- Say what is not done: local model for `local_only` clients (it returns 501 with the reason today), and checkpoints in PostgreSQL.
+- Say what is not done: local model for `local_only` clients (it returns 501 with the reason today).
+- Say that a paused review is kept in PostgreSQL, so it survives a restart of the API.
 - Say that the demo data is fictional, and that output is not legal advice.

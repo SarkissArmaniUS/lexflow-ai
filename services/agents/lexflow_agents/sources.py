@@ -21,7 +21,7 @@ SOURCES = {
         "title": "17 U.S.C. (US Copyright Act)",
         "url": "https://www.copyright.gov/title17/title17.pdf",
         "format": "pdf",
-        "article_pattern": r"§\s*{n}\.",
+        "article_pattern": r"(?m)^\s*§\s*{n}(?![\d(])",
     },
 }
 
@@ -53,9 +53,19 @@ def load_source(source_id: str) -> dict:
     return _cache[source_id]
 
 
+def normalize_article(article: str) -> str:
+    """Turns what the model wrote ("Article 28", "17 U.S.C. 201", "28(1)(b)") into the section number."""
+    text = article.strip()
+    if "U.S.C." in text:
+        text = text.split("U.S.C.")[-1]
+    match = re.search(r"\d+[A-Za-z]?", text)
+    return match.group(0) if match else text
+
+
 def find_article(source: dict, article: str) -> str | None:
     """Returns a short excerpt that follows the article heading, or None if it is not in the text."""
-    pattern = SOURCES[source["id"]]["article_pattern"].format(n=re.escape(article))
+    number = normalize_article(article)
+    pattern = SOURCES[source["id"]]["article_pattern"].format(n=re.escape(number))
     match = re.search(pattern, source["text"])
     if not match:
         return None

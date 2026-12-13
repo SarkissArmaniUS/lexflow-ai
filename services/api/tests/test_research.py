@@ -69,3 +69,29 @@ def test_find_article_returns_excerpt_only_for_the_heading():
     source = {"id": "gdpr-eu-2016-679", "text": GDPR_TEXT}
     assert sources.find_article(source, "28").startswith("Processor")
     assert sources.find_article(source, "2") is None  # "Article 2" must not match "Article 28"
+
+
+US_TEXT = ("Table of contents\n 201  Ownership of copyright .......... 201\n\n"
+           "§ 201 · Ownership of copyright1\n(a) Initial Ownership. Copyright in a work vests in the author.\n"
+           "Notes\n1. In 1978, section 201(e) was amended by deleting the words.\n"
+           "§201(e), Title 17 was amended in a later act.\n")
+
+
+def test_us_heading_is_found_when_the_model_writes_title_and_section(monkeypatch):
+    monkeypatch.setattr(sources, "load_source", fake_gdpr(US_TEXT))
+    finding = review(analyze_citing("us-copyright-act", "17 U.S.C. 201"))["findings"][0]
+    assert finding["research"]["status"] == "found"
+    assert "Ownership of copyright" in finding["research"]["excerpt"]
+
+
+def test_us_footnote_mention_is_not_taken_as_the_article(monkeypatch):
+    text = "Notes\n§201(e), Title 17 was amended in a later act.\n"
+    monkeypatch.setattr(sources, "load_source", fake_gdpr(text))
+    finding = review(analyze_citing("us-copyright-act", "17 U.S.C. 201"))["findings"][0]
+    assert finding["research"]["status"] == "not_found"
+
+
+def test_article_number_is_normalized():
+    assert sources.normalize_article("Article 28") == "28"
+    assert sources.normalize_article("17 U.S.C. 201") == "201"
+    assert sources.normalize_article("28(1)(b)") == "28"
