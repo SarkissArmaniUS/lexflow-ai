@@ -1,5 +1,7 @@
 # LexFlow AI
 
+# Legal
+
 An agent-based system for law firm document work: upload contracts, extract numbered clauses, run an AI review where every finding must quote the document, and let a lawyer approve or reject the result.
 
 > Status: working demo of one review path. Demo data is fictional. Output is not legal advice and must be verified by a lawyer.
