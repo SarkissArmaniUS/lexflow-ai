@@ -141,6 +141,6 @@ This is a portfolio project. It uses fictional data, is not a legal product, and
 
 A short walkthrough of the full flow: upload, extraction of numbered clauses, review with quote checks, research against the official text, lawyer approval, and the audit log.
 
-<!-- Paste the video link from GitHub's README editor on its own line here -->
-https://github.com/user-attachments/assets/[DEMO-VIDEO](https://github.com/user-attachments/assets/3cd6f14e-64af-427e-ad62-111930b3ee50
-)
+https://github.com/user-attachments/assets/3cd6f14e-64af-427e-ad62-111930b3ee50
+
+The demo uses only fictional documents. The output is not legal advice.
